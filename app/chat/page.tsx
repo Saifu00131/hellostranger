@@ -342,11 +342,11 @@ export default function ChatPage() {
             </div>
 
             <button
-              className="leave"
-              onClick={() => void nextStranger()}
-            >
-              Next Stranger →
-            </button>
+  className="next-stranger"
+  onDoubleClick={() => void nextStranger()}
+>
+  Next Stranger
+</button>
           </>
         ) : (
           <button
