@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,16 +19,32 @@ export default function ChatPage() {
   const [roomId, setRoomId] = useState("");
   const [status, setStatus] = useState("connecting");
   const [error, setError] = useState("");
+  const [strangerTyping, setStrangerTyping] = useState(false);
 
   const channelRef = useRef<any>(null);
   const startedRef = useRef(false);
   const busyRef = useRef(false);
+  const userIdRef = useRef("");
+
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const strangerTypingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const connectToRoom = useCallback(async (id: string) => {
     if (!supabase) return;
 
     setRoomId(id);
     setMessages([]);
+    setStrangerTyping(false);
+
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+
+    if (strangerTypingTimerRef.current) {
+      clearTimeout(strangerTypingTimerRef.current);
+      strangerTypingTimerRef.current = null;
+    }
 
     if (channelRef.current) {
       await supabase.removeChannel(channelRef.current);
@@ -72,6 +87,26 @@ export default function ChatPage() {
           );
         }
       )
+      .on(
+        "broadcast",
+        { event: "typing" },
+        ({ payload }) => {
+          if (payload.sender_id === userIdRef.current) return;
+
+          setStrangerTyping(Boolean(payload.is_typing));
+
+          if (strangerTypingTimerRef.current) {
+            clearTimeout(strangerTypingTimerRef.current);
+            strangerTypingTimerRef.current = null;
+          }
+
+          if (payload.is_typing) {
+            strangerTypingTimerRef.current = setTimeout(() => {
+              setStrangerTyping(false);
+            }, 2500);
+          }
+        }
+      )
       .subscribe();
 
     channelRef.current = channel;
@@ -107,6 +142,7 @@ export default function ChatPage() {
     setStatus("waiting");
     setMessages([]);
     setRoomId("");
+    setStrangerTyping(false);
 
     try {
       const { data, error: matchError } = await supabase.rpc(
@@ -167,6 +203,8 @@ export default function ChatPage() {
         if (cancelled) return;
 
         setUserId(user.id);
+        userIdRef.current = user.id;
+
         await findStranger();
       } catch (err) {
         if (!cancelled) {
@@ -182,12 +220,56 @@ export default function ChatPage() {
 
     return () => {
       cancelled = true;
+
+      if (typingTimerRef.current) {
+        clearTimeout(typingTimerRef.current);
+      }
+
+      if (strangerTypingTimerRef.current) {
+        clearTimeout(strangerTypingTimerRef.current);
+      }
+
       if (channelRef.current && supabase) {
         void supabase.removeChannel(channelRef.current);
         channelRef.current = null;
       }
     };
   }, [findStranger]);
+
+  function sendTypingStatus(isTyping: boolean) {
+    const channel = channelRef.current;
+
+    if (!channel || !userIdRef.current) return;
+
+    void channel.send({
+      type: "broadcast",
+      event: "typing",
+      payload: {
+        sender_id: userIdRef.current,
+        is_typing: isTyping,
+      },
+    });
+
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+
+    if (isTyping) {
+      typingTimerRef.current = setTimeout(() => {
+        void channel.send({
+          type: "broadcast",
+          event: "typing",
+          payload: {
+            sender_id: userIdRef.current,
+            is_typing: false,
+          },
+        });
+
+        typingTimerRef.current = null;
+      }, 2500);
+    }
+  }
 
   async function sendMessage() {
     const clean = message.trim();
@@ -203,6 +285,7 @@ export default function ChatPage() {
     }
 
     setError("");
+    sendTypingStatus(false);
 
     const { error: sendError } = await supabase
       .from("chat_messages")
@@ -222,6 +305,14 @@ export default function ChatPage() {
 
   async function leaveChat() {
     if (!supabase || !roomId) return;
+
+    sendTypingStatus(false);
+    setStrangerTyping(false);
+
+    if (strangerTypingTimerRef.current) {
+      clearTimeout(strangerTypingTimerRef.current);
+      strangerTypingTimerRef.current = null;
+    }
 
     setStatus("closed");
     setError("");
@@ -318,6 +409,12 @@ export default function ChatPage() {
               {item.body}
             </div>
           ))}
+
+          {strangerTyping && status === "active" && (
+            <div className="system-message">
+              Stranger is typing...
+            </div>
+          )}
         </div>
 
         {error && status !== "error" && (
@@ -329,24 +426,28 @@ export default function ChatPage() {
             <div className="composer">
               <input
                 value={message}
-                onChange={(e) => setMessage(e.target.value)}
+                onChange={(e) => {
+                  setMessage(e.target.value);
+                  sendTypingStatus(e.target.value.trim().length > 0);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void sendMessage();
                 }}
                 placeholder="Write something kind..."
                 maxLength={1000}
               />
+
               <button onClick={() => void sendMessage()}>
                 Send ↗
               </button>
             </div>
 
             <button
-  className="next-stranger"
-  onDoubleClick={() => void nextStranger()}
->
-  Next Stranger
-</button>
+              className="next-stranger"
+              onDoubleClick={() => void nextStranger()}
+            >
+              Next Stranger
+            </button>
           </>
         ) : (
           <button
