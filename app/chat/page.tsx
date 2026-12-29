@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -96,13 +95,12 @@ export default function ChatPage() {
         (payload) => {
           const updated = payload.new as { status: string };
 
-          setStatus(
-            updated.status === "active" ? "active" : "closed"
-          );
+          setStatus(updated.status === "active" ? "active" : "closed");
 
           if (updated.status !== "active") {
             setStrangerTyping(false);
             roomIdRef.current = "";
+            setRoomId("");
           }
         }
       )
@@ -136,6 +134,7 @@ export default function ChatPage() {
           setStrangerTyping(false);
           setMessage("");
           roomIdRef.current = "";
+          setRoomId("");
 
           if (strangerTypingTimerRef.current) {
             clearTimeout(strangerTypingTimerRef.current);
@@ -229,15 +228,17 @@ export default function ChatPage() {
     const handlePageHide = () => {
       const currentRoomId = roomIdRef.current;
       const token = accessTokenRef.current;
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const apiKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-      if (!currentRoomId || !token || !supabase) return;
+      if (!currentRoomId || !token || !supabaseUrl || !apiKey) return;
 
       void fetch(
-        `${supabase.supabaseUrl}/rest/v1/rpc/leave_random_chat`,
+        `${supabaseUrl}/rest/v1/rpc/leave_random_chat`,
         {
           method: "POST",
           headers: {
-            apikey: supabase.supabaseKey,
+            apikey: apiKey,
             Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
             Prefer: "return=minimal",
@@ -396,11 +397,10 @@ export default function ChatPage() {
   }
 
   async function leaveChat() {
-    if (!supabase || !roomId || status === "closed") return;
+    if (!supabase || !roomId || status === "closed") return false;
 
     sendTypingStatus(false);
     setStrangerTyping(false);
-    setStatus("closed");
 
     if (typingTimerRef.current) {
       clearTimeout(typingTimerRef.current);
@@ -421,20 +421,25 @@ export default function ChatPage() {
 
     if (leaveError) {
       setError(leaveError.message);
-      return;
+      return false;
     }
 
     roomIdRef.current = "";
+    setRoomId("");
+    setStatus("closed");
 
     if (channelRef.current) {
       await supabase.removeChannel(channelRef.current);
       channelRef.current = null;
     }
+
+    return true;
   }
 
   async function nextStranger() {
     if (roomId && status !== "closed") {
-      await leaveChat();
+      const left = await leaveChat();
+      if (!left) return;
     }
 
     await findStranger();
@@ -442,7 +447,8 @@ export default function ChatPage() {
 
   async function goHome() {
     if (roomId && status !== "closed") {
-      await leaveChat();
+      const left = await leaveChat();
+      if (!left) return;
     }
 
     router.push("/");
@@ -451,7 +457,14 @@ export default function ChatPage() {
   return (
     <main className="chat-shell">
       <header className="chat-top">
-        <Link href="/" className="brand">
+        <Link
+          href="/"
+          className="brand"
+          onClick={(e) => {
+            e.preventDefault();
+            void goHome();
+          }}
+        >
           hello<span>stranger</span>
         </Link>
 
@@ -486,16 +499,12 @@ export default function ChatPage() {
             </h1>
           </div>
 
-          <Link
-            href="/"
+          <button
             className="leave"
-            onClick={(e) => {
-              e.preventDefault();
-              void goHome();
-            }}
+            onClick={() => void goHome()}
           >
             Home
-          </Link>
+          </button>
         </div>
 
         <div className="messages">
