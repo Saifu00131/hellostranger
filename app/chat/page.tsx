@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -52,7 +53,13 @@ export default function ChatPage() {
     }
 
     const channel = supabase
-      .channel("chat-" + id)
+      .channel("chat-" + id, {
+        config: {
+          presence: {
+            key: userIdRef.current,
+          },
+        },
+      })
       .on(
         "postgres_changes",
         {
@@ -82,9 +89,11 @@ export default function ChatPage() {
         },
         (payload) => {
           const updated = payload.new as { status: string };
+
           setStatus(
             updated.status === "active" ? "active" : "closed"
           );
+          setStrangerTyping(false);
         }
       )
       .on(
@@ -107,7 +116,34 @@ export default function ChatPage() {
           }
         }
       )
-      .subscribe();
+      .on(
+        "presence",
+        { event: "leave" },
+        ({ key }) => {
+          if (key === userIdRef.current) return;
+
+          setStatus("closed");
+          setStrangerTyping(false);
+          setMessage("");
+
+          if (strangerTypingTimerRef.current) {
+            clearTimeout(strangerTypingTimerRef.current);
+            strangerTypingTimerRef.current = null;
+          }
+
+          // Close the room in the database as well.
+          void supabase.rpc("leave_random_chat", {
+            target_room_id: id,
+          });
+        }
+      )
+      .subscribe(async (subscriptionStatus) => {
+        if (subscriptionStatus === "SUBSCRIBED") {
+          await channel.track({
+            user_id: userIdRef.current,
+          });
+        }
+      });
 
     channelRef.current = channel;
 
@@ -124,6 +160,7 @@ export default function ChatPage() {
 
     setMessages((previous) => {
       const combined = [...previous, ...(data || [])] as ChatMessage[];
+
       return Array.from(
         new Map(combined.map((item) => [item.id, item])).values()
       ).sort(
