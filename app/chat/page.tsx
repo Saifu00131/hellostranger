@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -142,10 +143,11 @@ export default function ChatPage() {
           }
 
           if (supabase) {
-  void supabase.rpc("leave_random_chat", {
-    target_room_id: id,
-  });
+            void supabase.rpc("leave_random_chat", {
+              target_room_id: id,
+            });
           }
+        }
       )
       .subscribe(async (subscriptionStatus) => {
         if (subscriptionStatus === "SUBSCRIBED") {
