@@ -2,6 +2,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/supabase";
 
@@ -14,6 +15,8 @@ type ChatMessage = {
 };
 
 export default function ChatPage() {
+  const router = useRouter();
+
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [userId, setUserId] = useState("");
@@ -26,6 +29,8 @@ export default function ChatPage() {
   const startedRef = useRef(false);
   const busyRef = useRef(false);
   const userIdRef = useRef("");
+  const roomIdRef = useRef("");
+  const accessTokenRef = useRef("");
 
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const strangerTypingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -34,6 +39,7 @@ export default function ChatPage() {
     if (!supabase) return;
 
     setRoomId(id);
+    roomIdRef.current = id;
     setMessages([]);
     setStrangerTyping(false);
 
@@ -93,7 +99,11 @@ export default function ChatPage() {
           setStatus(
             updated.status === "active" ? "active" : "closed"
           );
-          setStrangerTyping(false);
+
+          if (updated.status !== "active") {
+            setStrangerTyping(false);
+            roomIdRef.current = "";
+          }
         }
       )
       .on(
@@ -125,13 +135,13 @@ export default function ChatPage() {
           setStatus("closed");
           setStrangerTyping(false);
           setMessage("");
+          roomIdRef.current = "";
 
           if (strangerTypingTimerRef.current) {
             clearTimeout(strangerTypingTimerRef.current);
             strangerTypingTimerRef.current = null;
           }
 
-          // Close the room in the database as well.
           void supabase.rpc("leave_random_chat", {
             target_room_id: id,
           });
@@ -179,6 +189,7 @@ export default function ChatPage() {
     setStatus("waiting");
     setMessages([]);
     setRoomId("");
+    roomIdRef.current = "";
     setStrangerTyping(false);
 
     try {
@@ -207,6 +218,47 @@ export default function ChatPage() {
   }, [connectToRoom]);
 
   useEffect(() => {
+    if (!supabase) return;
+
+    const { data: authListener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        accessTokenRef.current = session?.access_token ?? "";
+      }
+    );
+
+    const handlePageHide = () => {
+      const currentRoomId = roomIdRef.current;
+      const token = accessTokenRef.current;
+
+      if (!currentRoomId || !token || !supabase) return;
+
+      void fetch(
+        `${supabase.supabaseUrl}/rest/v1/rpc/leave_random_chat`,
+        {
+          method: "POST",
+          headers: {
+            apikey: supabase.supabaseKey,
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            Prefer: "return=minimal",
+          },
+          body: JSON.stringify({
+            target_room_id: currentRoomId,
+          }),
+          keepalive: true,
+        }
+      ).catch(() => {});
+    };
+
+    window.addEventListener("pagehide", handlePageHide);
+
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
 
@@ -226,13 +278,16 @@ export default function ChatPage() {
         if (sessionError) throw sessionError;
 
         let user = sessionData.session?.user;
+        accessTokenRef.current = sessionData.session?.access_token ?? "";
 
         if (!user) {
           const { data, error: authError } =
             await supabase.auth.signInAnonymously();
 
           if (authError) throw authError;
+
           user = data.user ?? undefined;
+          accessTokenRef.current = data.session?.access_token ?? "";
         }
 
         if (!user) throw new Error("Anonymous login failed.");
@@ -341,17 +396,22 @@ export default function ChatPage() {
   }
 
   async function leaveChat() {
-    if (!supabase || !roomId) return;
+    if (!supabase || !roomId || status === "closed") return;
 
     sendTypingStatus(false);
     setStrangerTyping(false);
+    setStatus("closed");
+
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
 
     if (strangerTypingTimerRef.current) {
       clearTimeout(strangerTypingTimerRef.current);
       strangerTypingTimerRef.current = null;
     }
 
-    setStatus("closed");
     setError("");
 
     const { error: leaveError } = await supabase.rpc(
@@ -363,6 +423,8 @@ export default function ChatPage() {
       setError(leaveError.message);
       return;
     }
+
+    roomIdRef.current = "";
 
     if (channelRef.current) {
       await supabase.removeChannel(channelRef.current);
@@ -376,6 +438,14 @@ export default function ChatPage() {
     }
 
     await findStranger();
+  }
+
+  async function goHome() {
+    if (roomId && status !== "closed") {
+      await leaveChat();
+    }
+
+    router.push("/");
   }
 
   return (
@@ -416,7 +486,14 @@ export default function ChatPage() {
             </h1>
           </div>
 
-          <Link href="/" className="leave">
+          <Link
+            href="/"
+            className="leave"
+            onClick={(e) => {
+              e.preventDefault();
+              void goHome();
+            }}
+          >
             Home
           </Link>
         </div>
