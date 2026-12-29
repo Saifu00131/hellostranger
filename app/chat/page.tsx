@@ -141,10 +141,11 @@ export default function ChatPage() {
             strangerTypingTimerRef.current = null;
           }
 
-          void supabase.rpc("leave_random_chat", {
-            target_room_id: id,
-          });
-        }
+          if (supabase) {
+  void supabase.rpc("leave_random_chat", {
+    target_room_id: id,
+  });
+          }
       )
       .subscribe(async (subscriptionStatus) => {
         if (subscriptionStatus === "SUBSCRIBED") {
